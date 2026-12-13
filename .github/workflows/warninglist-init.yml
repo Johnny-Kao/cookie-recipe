@@ -1,0 +1,45 @@
+name: MISP 3.0 warninglist-init research
+on:
+  push:
+    branches: ['research/3.0-warninglist-init']
+    paths: ['research/warninglist_init.php', '.github/workflows/warninglist-init.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  equivalence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, intl, pdo_sqlite
+          coverage: none
+      - name: Fetch pinned source
+        run: |
+          mkdir -p build results
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/MISP/MISP/d9eb725624ce5e05c256d506f9f26888583ae6ee/app/Model/Event.php -o build/Event.php
+          test "$(git hash-object build/Event.php)" = e2ab26e025fdeca1a5d9a228ab6cab0efc9b6580
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/MISP/MISP/d9eb725624ce5e05c256d506f9f26888583ae6ee/app/Model/Warninglist.php -o build/Warninglist.php
+          test "$(git hash-object build/Warninglist.php)" = 3c29fcf48678a97e1e0b1016fd0b9fd19b82a9d6
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/MISP/MISP/d9eb725624ce5e05c256d506f9f26888583ae6ee/app/Lib/Tools/ComplexTypeTool.php -o build/ComplexTypeTool.php
+          test "$(git hash-object build/ComplexTypeTool.php)" = 4fa5b9e8dcaa24fed6e17453f263dff7521b08dc
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/MISP/MISP/d9eb725624ce5e05c256d506f9f26888583ae6ee/app/Lib/Tools/TmpFileTool.php -o build/TmpFileTool.php
+          test "$(git hash-object build/TmpFileTool.php)" = b93df265402e25ff09086d69e0cdeffeb3fc95e8
+      - name: Compare exact source and candidate
+        run: |
+          set -o pipefail
+          php -l research/warninglist_init.php
+          php research/warninglist_init.php build | tee results/warninglist-init.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: warninglist-init-php-${{ matrix.php }}
+          path: results/
+          if-no-files-found: warn
