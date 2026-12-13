@@ -32,11 +32,13 @@ jobs:
           test "$(git hash-object build/ComplexTypeTool.php)" = 4fa5b9e8dcaa24fed6e17453f263dff7521b08dc
           curl -fsSL --retry 3 https://raw.githubusercontent.com/MISP/MISP/d9eb725624ce5e05c256d506f9f26888583ae6ee/app/Lib/Tools/TmpFileTool.php -o build/TmpFileTool.php
           test "$(git hash-object build/TmpFileTool.php)" = b93df265402e25ff09086d69e0cdeffeb3fc95e8
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/MISP/MISP/d9eb725624ce5e05c256d506f9f26888583ae6ee/app/Lib/Tools/JsonTool.php -o build/JsonTool.php
+          test "$(git hash-object build/JsonTool.php)" = d18a9d77363ef91f166ae423399f1d252b467880
       - name: Compare exact source and candidate
         run: |
           set -o pipefail
           php -l research/warninglist_init.php
-          php research/warninglist_init.php build | tee results/warninglist-init.json
+          php -d auto_prepend_file=build/JsonTool.php research/warninglist_init.php build | tee results/warninglist-init.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
