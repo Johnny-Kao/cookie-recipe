@@ -1,0 +1,45 @@
+name: MISP 3.0 vendor-domain lookup research
+on:
+  push:
+    branches: ['research/3.0-vendor-domain-lookup']
+    paths:
+      - 'research/vendor_domain_lookup.php'
+      - '.github/workflows/vendor-domain-lookup.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  equivalence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, intl
+          coverage: none
+      - name: Fetch exact upstream source
+        run: |
+          mkdir -p build
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/MISP/MISP/d9eb725624ce5e05c256d506f9f26888583ae6ee/app/Lib/Tools/ComplexTypeTool.php -o build/ComplexTypeTool.php
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/MISP/MISP/d9eb725624ce5e05c256d506f9f26888583ae6ee/app/Lib/Tools/TmpFileTool.php -o build/TmpFileTool.php
+          test "$(git hash-object build/ComplexTypeTool.php)" = 4fa5b9e8dcaa24fed6e17453f263dff7521b08dc
+          test "$(git hash-object build/TmpFileTool.php)" = b93df265402e25ff09086d69e0cdeffeb3fc95e8
+      - name: Compare exact outputs and measure
+        run: |
+          set -o pipefail
+          php -l research/vendor_domain_lookup.php
+          mkdir -p results
+          php research/vendor_domain_lookup.php build | tee results/vendor-domain-lookup.json
+          php -l build/ComplexTypeToolCandidate.php
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vendor-domain-php-${{ matrix.php }}
+          path: results/
+          if-no-files-found: warn
