@@ -1,0 +1,39 @@
+name: MISP 3.0 galaxy-tag-lookup research
+on:
+  push:
+    branches: ['research/3.0-galaxy-tag-lookup']
+    paths: ['research/galaxy_tag_lookup.php', '.github/workflows/galaxy-tag-lookup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  equivalence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, intl, pdo_sqlite
+          coverage: none
+      - name: Fetch pinned source
+        run: |
+          mkdir -p build results
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/MISP/MISP/d9eb725624ce5e05c256d506f9f26888583ae6ee/app/Controller/DecayingModelController.php -o build/DecayingModelController.php
+          test "$(git hash-object build/DecayingModelController.php)" = 0fef15a04ec3e91f6dc5a0de2ee052e50ae8ba92
+      - name: Compare exact source and candidate
+        run: |
+          set -o pipefail
+          php -l research/galaxy_tag_lookup.php
+          php research/galaxy_tag_lookup.php build/DecayingModelController.php | tee results/galaxy-tag-lookup.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: galaxy-tag-lookup-php-${{ matrix.php }}
+          path: results/
+          if-no-files-found: warn
