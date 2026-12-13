@@ -98,10 +98,15 @@ function runCase($class, $rows, $mode = 'stable') {
     ClassRegistry::$warninglist = $fixture;
     ClassRegistry::$calls = 0;
     $obj = new $class();
+    gc_collect_cycles();
+    memory_reset_peak_usage();
+    $startMemory = memory_get_usage(false);
     $t = hrtime(true);
     try { $output = $obj->handleModuleResult(['results'=>$rows], 42); $error = null; }
     catch (RuntimeException $e) { $output = null; $error = $e->getMessage(); }
-    return ['output'=>$output,'error'=>$error,'finds'=>$fixture->finds,'entry_reads'=>$fixture->reads,'init'=>ClassRegistry::$calls,'trace'=>$fixture->trace,'ms'=>(hrtime(true)-$t)/1e6];
+    $elapsed = (hrtime(true)-$t)/1e6;
+    $peak = memory_get_peak_usage(false) - $startMemory;
+    return ['peak_bytes'=>$peak,'output'=>$output,'error'=>$error,'finds'=>$fixture->finds,'entry_reads'=>$fixture->reads,'init'=>ClassRegistry::$calls,'trace'=>$fixture->trace,'ms'=>$elapsed];
 }
 function same($a,$b,$label) {
     if ($a !== $b) { throw new RuntimeException('Mismatch: ' . $label); }
@@ -159,4 +164,57 @@ foreach ([1,10,100,500,2000] as $n) {
     }
     $bench[]=['rows'=>$n,'metadata_finds_both'=>$a['finds'],'entry_reads_both'=>$a['entry_reads'],'baseline_ms'=>median($bt),'candidate_ms'=>median($ct)];
 }
-echo json_encode(['php'=>PHP_VERSION,'equivalence_cases'=>count($cases)+202,'benchmarks'=>$bench],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR),PHP_EOL;
+$extra = [
+    [row('example.com'), ['values'=>['!!!'],'types'=>['freetext'],'comment'=>0]],
+    [row('example.com'), ['values'=>['!!!'],'types'=>['freetext'],'comment'=>false]],
+    [row('example.com'), ['values'=>['!!!'],'types'=>['freetext'],'comment'=>'']],
+    [row('example.com'), ['values'=>['!!!'],'types'=>['freetext'],'comment'=>['nested'=>true]]],
+    [row('example.com'), ['values'=>[''],'types'=>['freetext'],'comment'=>'must not overwrite']],
+    [row('example.com'), ['values'=>['!!!'],'types'=>['text'],'comment'=>'must not overwrite']],
+    [['values'=>['!!!','example.com','test.example.org'],'types'=>['freetext','text'],'comment'=>'multiple']],
+    [['values'=>['','example.com'],'type'=>'freetext','comment'=>'single type']],
+    [row('hxxps://old[.]example[.]com/a'), row('example.com, 127.0.0.1; a@example.com')],
+    [row(['a'=>['example.com','127.0.0.1'],'b'=>true]),row('test.example.org')],
+    [row('https://new.example.com/a'),row('https://new.example.com/b'),row('https://old.example.com/c')],
+];
+foreach ($extra as $rows) { compare($rows); compare($rows,'change'); compare($rows,'error'); }
+
+function makeWorkload($shape, $n) {
+    $rows=[];
+    if ($shape==='single_large') {
+        $values=[];
+        for ($i=0;$i<$n;++$i) {$values[]='host'.$i.'.example.com';}
+        return [row(implode(' ', $values))];
+    }
+    for ($i=0;$i<$n;++$i) {
+        if ($shape==='mixed' && $i%4!==0) {$rows[]=row('typed-'.$i,['text']); continue;}
+        if ($shape==='many_per_row') {
+            $values=[];
+            for ($j=0;$j<8;++$j) {$values[]='host'.$i.'-'.$j.'.example.com';}
+            $rows[]=row(implode(' ',$values));
+        } elseif ($shape==='duplicate') {$rows[]=row('example.com example.com 127.0.0.1');}
+        elseif ($shape==='empty_results') {$rows[]=row($i%2?'!!!':'host'.$i.'.example.com');}
+        elseif ($shape==='typed_only') {$rows[]=row('typed-'.$i,['text']);}
+        else {$rows[]=row('host'.$i.'.example.com');}
+    }
+    return $rows;
+}
+$shapes=[['single_large',2000],['single_large',10000],['many_per_row',250],['many_per_row',1000],['duplicate',1000],['mixed',2000],['empty_results',2000],['typed_only',2000],['many_rows',5000]];
+$extended=[];
+foreach ($shapes as [$shape,$n]) {
+    $rows=makeWorkload($shape,$n);
+    $bt=$ct=$bm=$cm=[];
+    for ($rep=0;$rep<7;++$rep) {
+        if ($rep%2) {$b=runCase(CandidateEvent::class,$rows);$a=runCase(BaselineEvent::class,$rows);}
+        else {$a=runCase(BaselineEvent::class,$rows);$b=runCase(CandidateEvent::class,$rows);}
+        foreach (['output','error','finds','entry_reads','init','trace'] as $field) {same($a[$field],$b[$field],$shape.' '.$field);}
+        same($a['error'],null,$shape.' error');
+        $bt[]=$a['ms'];$ct[]=$b['ms'];$bm[]=$a['peak_bytes'];$cm[]=$b['peak_bytes'];
+        unset($a,$b);
+    }
+    [$a,$b]=compare($rows);
+    $extended[]=['shape'=>$shape,'input_rows'=>count($rows),'output_rows'=>count($a['output']),'finds'=>$a['finds'],
+        'baseline_ms'=>median($bt),'candidate_ms'=>median($ct),'baseline_peak_bytes'=>median($bm),'candidate_peak_bytes'=>median($cm)];
+    unset($a,$b,$rows);
+}
+echo json_encode(['php'=>PHP_VERSION,'equivalence_cases'=>count($cases)+202+count($extra)*3,'benchmarks'=>$bench,'extended_workloads'=>$extended],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR),PHP_EOL;
